@@ -1,4 +1,10 @@
-import type { BillCalculation, BillRecord, House } from '../types';
+import type {
+  BillCalculation,
+  BillRecord,
+  CalculatedMeterRow,
+  CalculatedPersonRow,
+  House,
+} from '../types';
 
 export function formatINR(num: number): string {
   return `₹${Math.round(num).toLocaleString('en-IN')}`;
@@ -24,42 +30,84 @@ export function calculateBill(house: House | null): BillCalculation | null {
   const hasX = !Number.isNaN(X) && X >= 0;
   const divisor = Number(house.divisor) || 4;
 
-  const rows = house.meters.map((m) => {
+  const meterRows: CalculatedMeterRow[] = house.meters.map((m) => {
+    const people =
+      Array.isArray(m.people) && m.people.length > 0 ? m.people : [m.name || 'Person 1'];
+    const peopleCount = Math.max(1, people.length);
     const A = parseFloat(m.draftAfter);
     const B = parseFloat(String(m.beforeReading));
     const hasA = m.draftAfter !== '' && !Number.isNaN(A);
     const hasB = m.beforeReading !== '' && !Number.isNaN(B);
-    const d1 = hasA && hasB ? A - B : null;
+    const meterDiff = hasA && hasB ? A - B : null;
+    const perPersonD1 = meterDiff !== null ? meterDiff / peopleCount : null;
     const invalidOrder = hasA && hasB && A < B;
-    return { ...m, A, B, hasA, hasB, d1, invalidOrder };
+    return {
+      ...m,
+      people,
+      A,
+      B,
+      hasA,
+      hasB,
+      meterDiff,
+      peopleCount,
+      perPersonD1,
+      invalidOrder,
+    };
   });
 
-  const allD1Ready = rows.length > 0 && rows.every((r) => r.d1 !== null);
-  const sumD1 = allD1Ready ? rows.reduce((acc, r) => acc + (r.d1 ?? 0), 0) : null;
-  const outsideUnits = allD1Ready && hasY && sumD1 !== null ? Y - sumD1 : null;
+  const allMetersReady =
+    meterRows.length > 0 && meterRows.every((r) => r.meterDiff !== null);
+
+  // Sum of personal D1 across all people equals sum of (A - B) across all meters
+  const sumD1 = allMetersReady
+    ? meterRows.reduce((acc, r) => acc + (r.meterDiff ?? 0), 0)
+    : null;
+
+  const outsideUnits = allMetersReady && hasY && sumD1 !== null ? Y - sumD1 : null;
   const outsideShare = outsideUnits !== null ? outsideUnits / divisor : null;
 
-  const finalMeters = rows.map((r) => {
-    const d2 = r.d1 !== null && outsideShare !== null ? r.d1 + outsideShare : null;
-    const duesExact = d2 !== null && hasX && hasY ? (d2 * X) / Y : null;
-    const duesRounded = duesExact !== null ? Math.round(duesExact) : null;
-    return { ...r, d2, duesExact, duesRounded };
-  });
+  const peopleRows: CalculatedPersonRow[] = [];
+  for (const m of meterRows) {
+    m.people.forEach((personName, idx) => {
+      const d1 = m.perPersonD1;
+      const d2 = d1 !== null && outsideShare !== null ? d1 + outsideShare : null;
+      const duesExact = d2 !== null && hasX && hasY ? (d2 * X) / Y : null;
+      const duesRounded = duesExact !== null ? Math.round(duesExact) : null;
+      peopleRows.push({
+        id: `${m.id}-p-${idx}`,
+        meterId: m.id,
+        meterName: m.name,
+        name: personName,
+        sharedBy: m.peopleCount,
+        A: m.A,
+        B: m.B,
+        hasA: m.hasA,
+        hasB: m.hasB,
+        meterDiff: m.meterDiff,
+        d1,
+        invalidOrder: m.invalidOrder,
+        d2,
+        duesExact,
+        duesRounded,
+      });
+    });
+  }
 
   const totalDues =
-    finalMeters.length > 0 && finalMeters.every((m) => m.duesRounded !== null)
-      ? finalMeters.reduce((acc, m) => acc + (m.duesRounded ?? 0), 0)
+    peopleRows.length > 0 && peopleRows.every((p) => p.duesRounded !== null)
+      ? peopleRows.reduce((acc, p) => acc + (p.duesRounded ?? 0), 0)
       : null;
 
-  const anyNegativeD1 = rows.some((r) => r.invalidOrder);
+  const anyNegativeD1 = meterRows.some((r) => r.invalidOrder);
   const sumExceedsY = outsideUnits !== null && outsideUnits < 0;
-  const canSave = hasY && hasX && allD1Ready && !anyNegativeD1 && finalMeters.length > 0;
+  const canSave = hasY && hasX && allMetersReady && !anyNegativeD1 && peopleRows.length > 0;
 
   return {
     Y: hasY ? Y : null,
     X: hasX ? X : null,
     divisor,
-    meters: finalMeters,
+    meters: meterRows,
+    people: peopleRows,
     sumD1,
     outsideUnits,
     outsideShare,
@@ -76,12 +124,12 @@ export function buildLiveSummaryText(house: House, calc: BillCalculation): strin
   const lines = [
     `*${house.name} — Electricity Bill (${label})*`,
     `Total Bill: ${formatINR(calc.X ?? 0)} | Total Units: ${calc.Y ?? 0}`,
-    `Outside Units: ${formatUnits(calc.outsideUnits ?? 0)} (÷${calc.divisor} = +${formatUnits(outsideShare)} units/meter)`,
+    `Outside Units: ${formatUnits(calc.outsideUnits ?? 0)} (÷${calc.divisor} = +${formatUnits(outsideShare)} units/person)`,
     '',
-    ...calc.meters.map(
-      (m) =>
-        `• ${m.name}: ${formatINR(m.duesRounded ?? 0)} (${formatUnits(m.d1 ?? 0)} + ${formatUnits(outsideShare)} = ${formatUnits(m.d2 ?? 0)} units)`
-    ),
+    ...calc.people.map((p) => {
+      const shareTag = p.sharedBy > 1 ? ` [${p.meterName} ÷${p.sharedBy}]` : '';
+      return `• ${p.name}${shareTag}: ${formatINR(p.duesRounded ?? 0)} (${formatUnits(p.d1 ?? 0)} + ${formatUnits(outsideShare)} = ${formatUnits(p.d2 ?? 0)} units)`;
+    }),
   ];
   return lines.join('\n');
 }
@@ -91,12 +139,15 @@ export function buildSavedBillSummaryText(bill: BillRecord): string {
   const lines = [
     `*${bill.houseName} — Electricity Bill (${bill.label})*`,
     `Total Bill: ${formatINR(bill.X)} | Total Units: ${bill.Y}`,
-    `Outside Units: ${formatUnits(bill.outsideUnits)} (÷${bill.divisor} = +${formatUnits(outsideShare)} units/meter)`,
+    `Outside Units: ${formatUnits(bill.outsideUnits)} (÷${bill.divisor} = +${formatUnits(outsideShare)} units/person)`,
     '',
-    ...bill.meters.map(
-      (m) =>
-        `• ${m.name}: ${formatINR(m.dues)} (${formatUnits(m.d1)} + ${formatUnits(outsideShare)} = ${formatUnits(m.d2)} units)`
-    ),
+    ...bill.meters.map((p) => {
+      const shareTag =
+        p.sharedBy && p.sharedBy > 1 && p.meterName
+          ? ` [${p.meterName} ÷${p.sharedBy}]`
+          : '';
+      return `• ${p.name}${shareTag}: ${formatINR(p.dues)} (${formatUnits(p.d1)} + ${formatUnits(outsideShare)} = ${formatUnits(p.d2)} units)`;
+    }),
   ];
   return lines.join('\n');
 }

@@ -1,6 +1,7 @@
 export interface MeterConfig {
   id: string;
   name: string;
+  people: string[];
   beforeReading: number | string;
   draftAfter: string;
 }
@@ -16,8 +17,11 @@ export interface House {
   createdAt: number;
 }
 
-export interface BillMeterRecord {
+export interface BillPersonRecord {
   id: string;
+  meterId?: string;
+  meterName?: string;
+  sharedBy?: number;
   name: string;
   A: number;
   B: number;
@@ -38,7 +42,7 @@ export interface BillRecord {
   sumD1: number;
   outsideUnits: number;
   totalDues: number;
-  meters: BillMeterRecord[];
+  meters: BillPersonRecord[];
 }
 
 export interface DatabaseBackup {
@@ -53,6 +57,23 @@ export interface CalculatedMeterRow extends MeterConfig {
   B: number;
   hasA: boolean;
   hasB: boolean;
+  meterDiff: number | null;
+  peopleCount: number;
+  perPersonD1: number | null;
+  invalidOrder: boolean;
+}
+
+export interface CalculatedPersonRow {
+  id: string;
+  meterId: string;
+  meterName: string;
+  name: string;
+  sharedBy: number;
+  A: number;
+  B: number;
+  hasA: boolean;
+  hasB: boolean;
+  meterDiff: number | null;
   d1: number | null;
   invalidOrder: boolean;
   d2: number | null;
@@ -65,6 +86,7 @@ export interface BillCalculation {
   X: number | null;
   divisor: number;
   meters: CalculatedMeterRow[];
+  people: CalculatedPersonRow[];
   sumD1: number | null;
   outsideUnits: number | null;
   outsideShare: number | null;

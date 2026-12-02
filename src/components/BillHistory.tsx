@@ -24,7 +24,11 @@ export default function BillHistory({
     return bills.filter(
       (b) =>
         b.label.toLowerCase().includes(trimmed) ||
-        b.meters.some((m) => m.name.toLowerCase().includes(trimmed))
+        b.meters.some(
+          (m) =>
+            m.name.toLowerCase().includes(trimmed) ||
+            (m.meterName && m.meterName.toLowerCase().includes(trimmed))
+        )
     );
   }, [bills, query]);
 
@@ -49,7 +53,7 @@ export default function BillHistory({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter by month or meter..."
+              placeholder="Filter by month or person..."
               className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-900 transition-colors placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
             />
           </div>
@@ -113,25 +117,30 @@ export default function BillHistory({
                 </div>
               </div>
 
-              <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-slate-100 pt-3 sm:grid-cols-2 md:grid-cols-3">
-                {bill.meters.map((m) => (
+              <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                {bill.meters.map((p) => (
                   <div
-                    key={m.id}
-                    className="flex items-baseline justify-between gap-3 text-xs"
+                    key={p.id}
+                    className="flex items-baseline justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <span className="font-medium text-slate-900">{m.name}</span>
-                      <span className="ml-2 font-mono tabular-nums text-slate-500">
-                        {formatUnits(m.B)} → {formatUnits(m.A)}
-                      </span>
+                      <span className="font-medium text-slate-900">{p.name}</span>
+                      {p.sharedBy && p.sharedBy > 1 && (
+                        <span className="ml-1 font-mono text-[11px] text-slate-400">
+                          ÷{p.sharedBy}
+                        </span>
+                      )}
+                      <div className="font-mono text-[11px] tabular-nums text-slate-500">
+                        {formatUnits(p.B)} → {formatUnits(p.A)}
+                      </div>
                     </div>
                     <div className="shrink-0 text-right font-mono tabular-nums">
                       <span className="font-semibold text-slate-900">
-                        {formatINR(m.dues)}
+                        {formatINR(p.dues)}
                       </span>
-                      <span className="ml-1.5 text-slate-400">
-                        ({formatUnits(m.d2)}u)
-                      </span>
+                      <div className="text-[11px] text-slate-400">
+                        {formatUnits(p.d2)}u
+                      </div>
                     </div>
                   </div>
                 ))}

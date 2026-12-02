@@ -1,4 +1,4 @@
-import type { BillRecord, DatabaseBackup, House } from './types';
+import type { BillRecord, DatabaseBackup, House, MeterConfig } from './types';
 
 const DB_NAME = 'electricity-bill-db';
 const DB_VERSION = 1;
@@ -8,15 +8,98 @@ export const DEFAULT_HOUSE: House = {
   name: 'Valentine House',
   divisor: 4,
   meters: [
-    { id: 'm-1', name: 'Khushi', beforeReading: 0, draftAfter: '' },
-    { id: 'm-2', name: 'Vasundhara', beforeReading: 0, draftAfter: '' },
-    { id: 'm-3', name: 'Rupali&Kirti', beforeReading: 0, draftAfter: '' },
+    {
+      id: 'm-1',
+      name: 'Meter 1',
+      people: ['Khushi'],
+      beforeReading: 0,
+      draftAfter: '',
+    },
+    {
+      id: 'm-2',
+      name: 'Meter 2',
+      people: ['Vasundhara'],
+      beforeReading: 0,
+      draftAfter: '',
+    },
+    {
+      id: 'm-3',
+      name: 'Meter 3',
+      people: ['Kirti', 'Rupali'],
+      beforeReading: 0,
+      draftAfter: '',
+    },
   ],
   draftY: '',
   draftX: '',
   draftLabel: '',
   createdAt: Date.now(),
 };
+
+function normalizeMeter(
+  rawMeter: Partial<MeterConfig> & { id?: string; name?: string },
+  index: number,
+  houseId: string
+): { meter: MeterConfig; migrated: boolean } {
+  if (Array.isArray(rawMeter.people) && rawMeter.people.length > 0) {
+    return {
+      meter: {
+        id: rawMeter.id || crypto.randomUUID(),
+        name: rawMeter.name?.trim() || `Meter ${index + 1}`,
+        people: rawMeter.people.map((p, i) => String(p).trim() || `Person ${i + 1}`),
+        beforeReading: rawMeter.beforeReading ?? 0,
+        draftAfter: rawMeter.draftAfter ?? '',
+      },
+      migrated: false,
+    };
+  }
+
+  // Legacy migration: convert older single-name meters into Meter N + people[]
+  const rawName = (rawMeter.name || '').trim();
+  let people: string[];
+  if (
+    houseId === 'valentine-house' &&
+    /rupali\s*&\s*kirti|kirti\s*&\s*rupali/i.test(rawName)
+  ) {
+    people = ['Kirti', 'Rupali'];
+  } else if (rawName.includes('&')) {
+    people = rawName
+      .split('&')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (people.length === 0) people = [`Person ${index + 1}`];
+  } else {
+    people = [rawName || `Person ${index + 1}`];
+  }
+
+  return {
+    meter: {
+      id: rawMeter.id || crypto.randomUUID(),
+      name: `Meter ${index + 1}`,
+      people,
+      beforeReading: rawMeter.beforeReading ?? 0,
+      draftAfter: rawMeter.draftAfter ?? '',
+    },
+    migrated: true,
+  };
+}
+
+function normalizeHouse(rawHouse: House): { house: House; migrated: boolean } {
+  let anyMigrated = false;
+  const meters = (rawHouse.meters || []).map((m, idx) => {
+    const res = normalizeMeter(m, idx, rawHouse.id);
+    if (res.migrated) anyMigrated = true;
+    return res.meter;
+  });
+
+  return {
+    house: {
+      ...rawHouse,
+      meters,
+    },
+    migrated: anyMigrated,
+  };
+}
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -68,6 +151,14 @@ export async function initDB(): Promise<void> {
   if (!seeded && existingHouses.length === 0) {
     houseStore.put(DEFAULT_HOUSE);
     metaStore.put({ key: 'seeded', value: true });
+  } else {
+    // Migrate any legacy houses that don't yet have meter.people[]
+    for (const h of existingHouses) {
+      const { house, migrated } = normalizeHouse(h);
+      if (migrated) {
+        houseStore.put(house);
+      }
+    }
   }
 
   await txToPromise(tx);
@@ -77,7 +168,9 @@ export async function getAllHouses(): Promise<House[]> {
   const db = await openDB();
   const tx = db.transaction('houses', 'readonly');
   const houses = await reqToPromise<House[]>(tx.objectStore('houses').getAll());
-  return houses.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  return houses
+    .map((h) => normalizeHouse(h).house)
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 }
 
 export async function saveHouse(house: House): Promise<House> {
@@ -154,12 +247,22 @@ export async function importDatabase(payload: unknown): Promise<void> {
 
   const typed = payload as DatabaseBackup;
   for (const h of typed.houses) {
-    if (!h || typeof h.id !== 'string' || typeof h.name !== 'string' || !Array.isArray(h.meters)) {
+    if (
+      !h ||
+      typeof h.id !== 'string' ||
+      typeof h.name !== 'string' ||
+      !Array.isArray(h.meters)
+    ) {
       throw new Error('Backup contains an invalid house entry.');
     }
   }
   for (const b of typed.bills) {
-    if (!b || typeof b.id !== 'string' || typeof b.houseId !== 'string' || !Array.isArray(b.meters)) {
+    if (
+      !b ||
+      typeof b.id !== 'string' ||
+      typeof b.houseId !== 'string' ||
+      !Array.isArray(b.meters)
+    ) {
       throw new Error('Backup contains an invalid bill entry.');
     }
   }
@@ -172,7 +275,7 @@ export async function importDatabase(payload: unknown): Promise<void> {
   houseStore.clear();
   billStore.clear();
 
-  for (const h of typed.houses) houseStore.put(h);
+  for (const h of typed.houses) houseStore.put(normalizeHouse(h).house);
   for (const b of typed.bills) billStore.put(b);
   tx.objectStore('meta').put({ key: 'seeded', value: true });
 
