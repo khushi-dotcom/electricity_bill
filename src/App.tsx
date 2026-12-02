@@ -40,6 +40,7 @@ import ConfirmModal from './components/ConfirmModal';
 import CalculationTable from './components/CalculationTable';
 import BillHistory from './components/BillHistory';
 import BillImportBar from './components/BillImportBar';
+import CopyrightFooter from './components/CopyrightFooter';
 
 interface ConfirmDialogState {
   title: string;
@@ -921,6 +922,8 @@ export default function App() {
             </>
           )}
         </main>
+
+        <CopyrightFooter />
       </div>
 
       {/* Add / Edit House Modal */}
