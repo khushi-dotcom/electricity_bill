@@ -1,0 +1,8 @@
+{
+  "name": "Electricity Bill Calculator — Valentine House",
+  "description": "Multi-house electricity bill splitter with stored meter readings, outside-meter division, monthly rollover, and local IndexedDB history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
